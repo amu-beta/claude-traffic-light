@@ -6,7 +6,8 @@ class TrafficLight: NSObject, NSApplicationDelegate {
     var flashTimer: Timer?
     var watchTimer: Timer?
     var flashOn = false
-    let stateFile = NSHomeDirectory() + "/.claude/traffic-light-state"
+    let stateDir = NSHomeDirectory() + "/.claude/traffic-light-states"
+    let staleSeconds: TimeInterval = 3600  // sessions older than this are ignored
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -16,18 +17,41 @@ class TrafficLight: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
 
-        // initialize state file
-        try? "red".write(toFile: stateFile, atomically: true, encoding: .utf8)
+        try? FileManager.default.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
 
         watchTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
             self.checkState()
         }
     }
 
+    func aggregateState() -> String {
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: stateDir) else {
+            return "red"
+        }
+        let fm = FileManager.default
+        let now = Date()
+        var hasOrange = false
+        var hasGreen = false
+        for name in files where name.hasSuffix(".state") {
+            let path = stateDir + "/" + name
+            if let attrs = try? fm.attributesOfItem(atPath: path),
+               let mtime = attrs[.modificationDate] as? Date,
+               now.timeIntervalSince(mtime) > staleSeconds {
+                try? fm.removeItem(atPath: path)
+                continue
+            }
+            guard let s = try? String(contentsOfFile: path, encoding: .utf8)
+                    .trimmingCharacters(in: .whitespacesAndNewlines) else { continue }
+            if s == "orange" { hasOrange = true }
+            else if s == "green" { hasGreen = true }
+        }
+        if hasOrange { return "orange" }
+        if hasGreen { return "green" }
+        return "red"
+    }
+
     func checkState() {
-        guard let state = try? String(contentsOfFile: stateFile, encoding: .utf8)
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-              !state.isEmpty else { return }
+        let state = aggregateState()
         if state != currentColor {
             setColor(state)
         }
